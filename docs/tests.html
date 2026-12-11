@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Wall Check — core tests</title>
+<meta name="robots" content="noindex" />
+<style>
+  body { margin: 0; padding: 28px; background: #0b1220; color: #e6edf3; font: 15px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  h1 { font: 600 20px/1.3 Inter, system-ui, sans-serif; margin: 0 0 4px; }
+  p { color: #93a2b8; margin: 0 0 18px; font-family: Inter, system-ui, sans-serif; }
+  ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .ok { color: #3fd6a8; }
+  .bad { color: #ff7b72; }
+  .pass { color: #3fd6a8; }
+  .fail { color: #ff7b72; }
+  #summary { font-weight: 700; margin-top: 16px; }
+  #summary.fail { color: #ff7b72; }
+  #summary.pass { color: #3fd6a8; }
+</style>
+</head>
+<body>
+<h1>Wall Check core — browser tests</h1>
+<p>The same C++ core that the app uses, loaded from wallcheck.wasm.</p>
+<ol id="out"></ol>
+<div id="summary">running…</div>
+
+<script src="wasm.js"></script>
+<script>
+(function () {
+  'use strict';
+  const out = document.getElementById('out');
+  const summaryEl = document.getElementById('summary');
+  let passed = 0, failed = 0;
+
+  function check(ok, text) {
+    const li = document.createElement('li');
+    li.className = ok ? 'pass' : 'fail';
+    li.textContent = (ok ? 'PASS ' : 'FAIL ') + text;
+    out.appendChild(li);
+    if (ok) passed++; else failed++;
+  }
+
+  // ---- fixtures: build binary STL in memory, no files needed ----------
+  const FACES = [
+    [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+    [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5],
+    [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]
+  ];
+
+  function box(x, y, z, s, inward) {
+    const v = [
+      [x, y, z], [x + s, y, z], [x + s, y + s, z], [x, y + s, z],
+      [x, y, z + s], [x + s, y, z + s], [x + s, y + s, z + s], [x, y + s, z + s]
+    ];
+    return FACES.map(function (f) {
+      const t = [v[f[0]], v[f[1]], v[f[2]]];
+      return inward ? [t[0], t[2], t[1]] : t;
+    });
+  }
+
+  function binaryStl(tris) {
+    const buf = new ArrayBuffer(84 + tris.length * 50);
+    const dv = new DataView(buf);
+    dv.setUint32(80, tris.length, true);
+    let o = 84;
+    for (const t of tris) {
+      o += 12;
+      for (const v of t) {
+        dv.setFloat32(o, v[0], true);
+        dv.setFloat32(o + 4, v[1], true);
+        dv.setFloat32(o + 8, v[2], true);
+        o += 12;
+      }
+      o += 2;
+    }
+    return new Uint8Array(buf);
+  }
+
+  function asciiStl(tris) {
+    let s = 'solid test\n';
+    for (const t of tris) {
+      s += 'facet normal 0 0 0\nouter loop\n';
+      for (const v of t) s += 'vertex ' + v[0] + ' ' + v[1] + ' ' + v[2] + '\n';
+      s += 'endloop\nendfacet\n';
+    }
+    return new TextEncoder().encode(s + 'endsolid test\n');
+  }
+
+  function hollow(outer, wall) {
+    return box(0, 0, 0, outer, false).concat(box(wall, wall, wall, outer - 2 * wall, true));
+  }
+
+  WallCheckCore.load('wallcheck.wasm').then(function (core) {
+    function run(stl) {
+      core.load(stl);
+      return core.measure(20000);
+    }
+
+    const solid = run(binaryStl(box(0, 0, 0, 20, false)));
+    check(solid.triangles === 12, 'solid block has 12 triangles');
+    check(Math.abs(solid.min - 20) < 0.02, 'solid block thinnest is 20 mm, got ' + solid.min.toFixed(3));
+    check(Math.abs(solid.median - 20) < 0.02, 'solid block median is 20 mm, got ' + solid.median.toFixed(3));
+
+    const one = run(binaryStl(hollow(20, 1)));
+    check(one.triangles === 24, 'hollow box has 24 triangles');
+    check(Math.abs(one.median - 1) < 0.02, 'hollow box median is 1 mm, got ' + one.median.toFixed(3));
+    check(Math.abs(one.min - 1) < 0.02, 'hollow box thinnest is 1 mm, got ' + one.min.toFixed(3));
+    let allHit = true;
+    for (let i = 0; i < one.values.length; i++) if (one.values[i] < 0) allHit = false;
+    check(allHit, 'every hollow-box face gets a thickness');
+
+    const thin = run(binaryStl(hollow(20, 0.4)));
+    check(Math.abs(thin.median - 0.4) < 0.02, 'hollow box median is 0.4 mm, got ' + thin.median.toFixed(3));
+
+    const open = binaryStl(box(0, 0, 0, 20, false));
+    const openBuf = open.slice(0, open.length - 100);
+    const ten = new DataView(openBuf.buffer);
+    ten.setUint32(80, 10, true);
+    const openResult = run(openBuf);
+    check(openResult.noHit > 0, 'open box reports faces without a hit, got ' + openResult.noHit);
+
+    const ascii = run(asciiStl(box(0, 0, 0, 2, false)));
+    check(ascii.triangles === 12, 'ASCII STL parses');
+    check(Math.abs(ascii.median - 2) < 0.01, 'ASCII 2 mm cube median is 2 mm, got ' + ascii.median.toFixed(3));
+
+    let rejected = false;
+    try { core.load(new Uint8Array(20)); } catch (e) { rejected = true; }
+    check(rejected, 'a short file is rejected with a message');
+
+    summaryEl.textContent = passed + ' passed, ' + failed + ' failed';
+    summaryEl.className = failed ? 'fail' : 'pass';
+    document.title = (failed ? 'FAILED' : 'ALL PASS') + ' — Wall Check tests';
+  }).catch(function (err) {
+    check(false, 'core loads: ' + err.message);
+    summaryEl.textContent = passed + ' passed, ' + failed + ' failed';
+    summaryEl.className = 'fail';
+    document.title = 'FAILED — Wall Check tests';
+  });
+})();
+</script>
+</body>
+</html>

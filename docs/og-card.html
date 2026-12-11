@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="robots" content="noindex" />
+<title>Wall Check — social card</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; }
+  body {
+    background: radial-gradient(900px 500px at 85% 10%, #1b2f52 0%, #0b1220 60%), #0b1220;
+    color: #e6edf3;
+    font: 26px/1.45 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; align-items: center; gap: 48px; padding: 64px 64px;
+  }
+  .left { width: 520px; }
+  h1 { font-size: 74px; line-height: 1.02; letter-spacing: -2px; margin: 0 0 20px; }
+  h1 span { color: #60a5fa; }
+  p { color: #93a2b8; margin: 0 0 26px; font-size: 25px; }
+  .chips { display: flex; gap: 10px; flex-wrap: wrap; }
+  .chip { border: 1px solid #26364f; border-radius: 999px; padding: 7px 15px; font-size: 19px; color: #c7d3e4; }
+  .shot { width: 500px; border: 1px solid #1f2c45; border-radius: 18px; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+  .shot img { display: block; width: 500px; height: auto; }
+</style>
+</head>
+<body>
+  <div class="left">
+    <h1>Wall <span>Check</span></h1>
+    <p>Wall thickness of an STL mesh, drawn as a colour map. C++ compiled to WebAssembly. Runs in the browser, no upload.</p>
+    <div class="chips">
+      <span class="chip">thinnest wall</span>
+      <span class="chip">median</span>
+      <span class="chip">area below the limit</span>
+    </div>
+  </div>
+  <div class="shot"><img src="screenshot.png" alt="Wall Check window" /></div>
+</body>
+</html>

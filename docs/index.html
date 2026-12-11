@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Wall Check — wall thickness of an STL, in your browser</title>
+<meta name="description" content="Drop an STL and see the thinnest wall. A C++ core runs as WebAssembly in your browser. Colour map, median and mean wall, and the share of the area below your limit. No upload, no account." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%8F%3C/text%3E%3C/svg%3E" />
+<link rel="canonical" href="https://iiinouriii.github.io/wall-check/" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Wall Check — wall thickness of an STL" />
+<meta property="og:description" content="Drop an STL and see the thinnest wall, as a colour map. C++ core as WebAssembly, runs offline in the browser." />
+<meta property="og:url" content="https://iiinouriii.github.io/wall-check/" />
+<meta property="og:image" content="https://iiinouriii.github.io/wall-check/og.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:site_name" content="Wall Check" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://iiinouriii.github.io/wall-check/og.png" />
+<style>
+  :root {
+    --bg: #0b1220; --panel: #111a2c; --line: #1f2c45; --text: #e6edf3;
+    --muted: #93a2b8; --good: #3fd6a8; --bad: #ff7b72; --warn: #e3b341; --accent: #60a5fa;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f7f9fc; --panel: #fff; --line: #dde5f0; --text: #0b1220; --muted: #4c5a6e; --good: #0f7a63; --bad: #b3261e; --warn: #8a6100; --accent: #1e50c8; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 20px 80px; }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 6px; }
+  h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; }
+  h1 span { color: var(--accent); }
+  .pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; }
+  .pill a { color: inherit; }
+  p.sub { color: var(--muted); margin: 0 0 24px; max-width: 72ch; }
+  .grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) 380px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  #drop {
+    border: 1.5px dashed var(--line); border-radius: 14px; padding: 36px 20px; text-align: center;
+    cursor: pointer; transition: border-color .18s ease, background .18s ease;
+  }
+  #drop.hot { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  #drop strong { display: block; font-size: 18px; margin-bottom: 6px; }
+  #drop span { color: var(--muted); font-size: 14px; }
+  canvas { width: 100%; height: 340px; display: block; border-radius: 10px; touch-action: none; cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  .row { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  .row:last-child { border-bottom: 0; }
+  .row span:first-child { color: var(--muted); }
+  .row b { font-variant-numeric: tabular-nums; }
+  .verdict { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; padding: 12px 0 4px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .ok { color: var(--good); } .ok .dot { background: var(--good); }
+  .broken { color: var(--bad); } .broken .dot { background: var(--bad); }
+  .idle { color: var(--muted); } .idle .dot { background: var(--muted); }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  button { font: inherit; padding: 9px 14px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:disabled:hover { border-color: var(--line); }
+  pre { margin: 14px 0 0; padding: 14px; background: color-mix(in srgb, var(--bg) 60%, var(--panel)); border: 1px solid var(--line); border-radius: 10px; overflow: auto; font-size: 13px; }
+  .hidden { display: none; }
+  .warn { color: var(--bad); }
+  .controls { display: grid; gap: 12px; margin-top: 16px; }
+  .controls label { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); }
+  .controls input[type=range] { width: 100%; accent-color: var(--accent); }
+  .check { display: flex; align-items: center; justify-content: flex-start; gap: 8px; font-size: 14px; color: var(--muted); }
+  .controls label.check { justify-content: flex-start; }
+  #legend { margin-top: 14px; }
+  #bar { height: 10px; border-radius: 6px; border: 1px solid var(--line); }
+  #legend .labels { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 4px; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 40px; }
+  footer a { color: inherit; }
+  @media (prefers-reduced-motion: reduce) { #drop { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Wall <span>Check</span></h1>
+    <span class="pill">C++ in WebAssembly</span>
+    <span class="pill">no upload</span>
+    <span class="pill">no account</span>
+  </header>
+  <p class="sub">Drop an STL and see how thick the walls are. Every surface point gets a thickness from a ray that crosses the wall, drawn as a colour map from thin (red) to thick (blue). The core is C++, compiled to WebAssembly. Your file never leaves this computer.</p>
+
+  <div class="grid">
+    <div>
+      <div id="drop" role="button" tabindex="0" aria-label="Choose an STL file, or drop it here">
+        <strong>Drop an STL here</strong>
+        <span>or click to choose a file · binary or ASCII · units are read as millimetres</span>
+        <input id="file" class="hidden" type="file" accept=".stl,model/stl" />
+      </div>
+      <div class="actions" style="margin-top:14px">
+        <button id="sampleWall" disabled>Sample: 1 mm wall</button>
+        <button id="sampleThin" disabled>Sample: 0.4 mm wall</button>
+        <button id="sampleSolid" disabled>Sample: solid 20 mm</button>
+      </div>
+      <div class="card" style="margin-top:20px">
+        <canvas id="view" aria-label="Colour map of the wall thickness on the mesh, drag to turn it" role="img"></canvas>
+        <div id="legend" class="hidden">
+          <div id="bar"></div>
+          <div class="labels"><span>thin</span><span id="midLabel">limit 0.80 mm</span><span>thick</span></div>
+        </div>
+        <div class="hint" id="viewHint">No model loaded.</div>
+      </div>
+    </div>
+
+    <aside class="card" id="report" aria-live="polite">
+      <div class="verdict idle" id="verdict"><span class="dot"></span><span>Waiting for a file</span></div>
+      <div class="hint" style="margin:0 0 12px">A wall is measured in both directions from the surface. The smaller distance wins.</div>
+      <div class="controls">
+        <label for="threshold"><span>Thin wall limit</span><b id="thresholdValue">0.80 mm</b></label>
+        <input id="threshold" type="range" min="0.2" max="2" step="0.05" value="0.8" />
+        <label class="check"><input id="thinOnly" type="checkbox" /> Show only thin walls</label>
+      </div>
+      <div id="rows" style="margin-top:6px"></div>
+      <div class="actions">
+        <button id="copy" class="primary" disabled>Copy report</button>
+        <button id="json" disabled>Download JSON</button>
+      </div>
+      <pre id="raw" class="hidden"></pre>
+    </aside>
+  </div>
+
+  <footer>
+    Made by <a href="https://github.com/IIINouRIII">NShik</a> · also try <a href="https://iiinouriii.github.io/stl-doctor/">STL Doctor</a> for a full mesh report · <a href="https://github.com/IIINouRIII/wall-check">source</a>
+  </footer>
+</div>
+
+<script src="wasm.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
